@@ -68,10 +68,7 @@ export class App {
     return `${min.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}.${cs.toString().padStart(2, '0')}`;
   }
 
-  getOrdinal(n: number): string {
-    if (n === 1) return 'ST';
-    if (n === 2) return 'ND';
-    if (n === 3) return 'RD';
-    return 'TH';
+  getOrdinal(_n: number): string {
+    return 'º';
   }
 }

@@ -106,6 +106,7 @@ export interface HudState {
   startRevGauge: number; // 0..1 during countdown
   feedbackText: string;
   feedbackColor: string;
+  goBanner: boolean;
   finalLapBanner: boolean;
   isAirborne: boolean;
   canTrick: boolean;
@@ -148,6 +149,7 @@ export const DEFAULT_HUD_STATE: HudState = {
   startRevGauge: 0,
   feedbackText: '',
   feedbackColor: '#facc15',
+  goBanner: false,
   finalLapBanner: false,
   isAirborne: false,
   canTrick: false,

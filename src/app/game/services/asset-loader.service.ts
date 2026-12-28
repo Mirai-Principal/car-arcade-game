@@ -36,10 +36,11 @@ export class AssetLoaderService {
 
     if (!raw) {
       // Clean fallback kart box in case a model fails to load
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(2.0, 0.9, 3.3),
-        new THREE.MeshStandardMaterial({ color: tintHex ?? 0xef4444, roughness: 0.35, metalness: 0.2 }),
-      );
+      const geom = new THREE.BoxGeometry(2.0, 0.9, 3.3);
+      geom.userData['disposeGeometry'] = true;
+      const mat = new THREE.MeshStandardMaterial({ color: tintHex ?? 0xef4444, roughness: 0.35, metalness: 0.2 });
+      mat.userData['disposeMaterial'] = true;
+      const body = new THREE.Mesh(geom, mat);
       body.position.y = 0.65;
       body.castShadow = true;
       wrapper.add(body);
@@ -102,6 +103,7 @@ export class AssetLoaderService {
 
   private tintBodyMaterial(material: THREE.Material, tintColor: THREE.Color): THREE.Material {
     const cloned = material.clone();
+    cloned.userData['disposeMaterial'] = true;
     if (cloned instanceof THREE.MeshStandardMaterial) {
       const matName = (cloned.name || '').toLowerCase();
       // Only tint bright/white body panels so tires, windows, and chrome stay natural
@@ -126,5 +128,21 @@ export class AssetLoaderService {
       }
     });
     return clone;
+  }
+
+  disposeObjectResources(root: THREE.Object3D): void {
+    root.traverse((child) => {
+      if (!(child as THREE.Mesh).isMesh) return;
+      const mesh = child as THREE.Mesh;
+      if (mesh.geometry?.userData?.['disposeGeometry']) {
+        mesh.geometry.dispose();
+      }
+      const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
+      for (const mat of mats) {
+        if (mat.userData?.['disposeMaterial']) {
+          mat.dispose();
+        }
+      }
+    });
   }
 }

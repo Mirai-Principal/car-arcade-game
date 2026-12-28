@@ -2,6 +2,7 @@ import {
   CUSTOM_ELEMENTS_SCHEMA,
   Component,
   ElementRef,
+  OnDestroy,
   effect,
   inject,
   viewChild,
@@ -49,11 +50,12 @@ extend(THREE);
     <ngt-group #worldRoot (attached)="onWorldAttached($event)" />
   `,
 })
-export class RaceSceneComponent {
+export class RaceSceneComponent implements OnDestroy {
   private readonly worldRootRef = viewChild<ElementRef<THREE.Group>>('worldRoot');
   private readonly dirLightRef = viewChild<ElementRef<THREE.DirectionalLight>>('dirLight');
   private worldRoot: THREE.Object3D | null = null;
   private shadowConfigured = false;
+  private destroyed = false;
 
   private readonly gameState = inject(GameStateService);
   private readonly inputService = inject(InputService);
@@ -73,6 +75,7 @@ export class RaceSceneComponent {
   private countdownTimer = 0;
   private lastCountdownShown = 4;
   private startRevGauge = 0;
+  private goBannerTimer = 0;
 
   private feedbackText = '';
   private feedbackColor = '#facc15';
@@ -91,6 +94,7 @@ export class RaceSceneComponent {
   private readonly totalLaps = 3;
   private builtForCarId = '';
   private lastResetNonce = -1;
+  private rebuildGeneration = 0;
 
   constructor() {
     this.inputService.setPauseHandler(() => this.gameState.togglePause());
@@ -104,13 +108,11 @@ export class RaceSceneComponent {
     effect(() => {
       const root = this.worldRoot ?? this.worldRootRef()?.nativeElement;
       if (!this.initialized && root) {
-        this.initialized = true;
-        this.worldRoot = root;
-        this.setupWorld(root);
+        this.initializeWorld(root);
       }
     });
 
-    // Rebuild racers if player changes selected car while on menu
+    // Rebuild racers if player changes selected car
     effect(() => {
       const selectedId = this.gameState.selectedCarId();
       if (this.initialized && selectedId !== this.builtForCarId) {
@@ -130,11 +132,11 @@ export class RaceSceneComponent {
 
     // Main 60Hz render/simulation loop outside Angular change detection
     beforeRender(({ delta, camera, scene }) => {
+      if (this.destroyed) return;
+
       if (!this.initialized) {
         const root = this.worldRoot ?? this.worldRootRef()?.nativeElement ?? scene;
-        this.worldRoot = root;
-        this.initialized = true;
-        this.setupWorld(root);
+        this.initializeWorld(root);
       }
 
       if (!this.shadowConfigured) {
@@ -144,29 +146,17 @@ export class RaceSceneComponent {
         }
       }
 
-      const selectedId = this.gameState.selectedCarId();
-      if (selectedId !== this.builtForCarId) {
-        this.rebuildRacers(selectedId);
-      }
-
       const phase = this.gameState.phase();
-      const nonce = this.gameState.raceNonce();
-      if (nonce !== this.lastResetNonce && (phase === 'countdown' || phase === 'racing')) {
-        this.lastResetNonce = nonce;
-        this.resetRaceState();
-      }
-
       const dt = Math.min(0.05, Math.max(0.001, delta));
       this.totalTimeSec += dt;
       this.bumpCooldown = Math.max(0, this.bumpCooldown - dt);
 
-      // Animate boost pad scrolling chevrons
+      // Animate shared boost pad scrolling chevrons once per frame
       if (this.trackBuild) {
+        this.trackBuild.boostPadTexture.offset.y = -(this.totalTimeSec * 2.1) % 1;
+        const emissivePulse = 1.2 + Math.sin(this.totalTimeSec * 8) * 0.35;
         for (const mat of this.trackBuild.boostPadMaterials) {
-          if (mat.map) {
-            mat.map.offset.y = -(this.totalTimeSec * 2.1) % 1;
-          }
-          mat.emissiveIntensity = 1.2 + Math.sin(this.totalTimeSec * 8) * 0.35;
+          mat.emissiveIntensity = emissivePulse;
         }
       }
 
@@ -188,6 +178,9 @@ export class RaceSceneComponent {
       if (this.feedbackTimer > 0) {
         this.feedbackTimer = Math.max(0, this.feedbackTimer - dt);
         if (this.feedbackTimer === 0) this.feedbackText = '';
+      }
+      if (this.goBannerTimer > 0) {
+        this.goBannerTimer = Math.max(0, this.goBannerTimer - dt);
       }
       if (this.finalLapBannerTimer > 0) {
         this.finalLapBannerTimer = Math.max(0, this.finalLapBannerTimer - dt);
@@ -228,6 +221,26 @@ export class RaceSceneComponent {
     });
   }
 
+  ngOnDestroy(): void {
+    this.destroyed = true;
+    this.rebuildGeneration++;
+    this.inputService.setPauseHandler(null);
+    this.audioService.updateContinuous(false, 0, false, false, 0);
+
+    for (const k of this.karts) {
+      this.worldRoot?.remove(k.rootGroup);
+      k.dispose();
+    }
+    this.karts = [];
+    this.aiDrivers.clear();
+
+    if (this.trackBuild) {
+      this.worldRoot?.remove(this.trackBuild.group);
+      this.trackBuild.dispose();
+      this.trackBuild = null;
+    }
+  }
+
   onDirLightAttached(event: { node: THREE.DirectionalLight }): void {
     if (event?.node) {
       this.configureDirLightShadow(event.node);
@@ -238,8 +251,20 @@ export class RaceSceneComponent {
     if (!event?.node) return;
     this.worldRoot = event.node;
     if (!this.initialized) {
-      this.initialized = true;
-      this.setupWorld(event.node);
+      this.initializeWorld(event.node);
+    }
+  }
+
+  private initializeWorld(root: THREE.Object3D): void {
+    if (this.initialized || this.destroyed) return;
+    this.worldRoot = root;
+    this.initialized = true;
+    this.setupWorld(root);
+    const phase = this.gameState.phase();
+    const nonce = this.gameState.raceNonce();
+    if (nonce !== this.lastResetNonce && (phase === 'countdown' || phase === 'racing')) {
+      this.lastResetNonce = nonce;
+      this.resetRaceState();
     }
   }
 
@@ -268,7 +293,9 @@ export class RaceSceneComponent {
     root.add(this.trackBuild.group);
 
     this.trackBuild.propsPromise.then(() => {
-      this.gameState.assetsLoaded.set(true);
+      if (!this.destroyed) {
+        this.gameState.assetsLoaded.set(true);
+      }
     });
 
     this.rebuildRacers(this.gameState.selectedCarId());
@@ -276,10 +303,14 @@ export class RaceSceneComponent {
 
   private rebuildRacers(selectedCarId: string): void {
     const root = this.worldRoot ?? this.worldRootRef()?.nativeElement;
-    if (!root) return;
-    // Remove previous karts
+    if (!root || this.destroyed) return;
+
+    const generation = ++this.rebuildGeneration;
+
+    // Remove and dispose previous karts
     for (const k of this.karts) {
       root.remove(k.rootGroup);
+      k.dispose();
     }
     this.karts = [];
     this.aiDrivers.clear();
@@ -298,6 +329,10 @@ export class RaceSceneComponent {
     this.karts.push(playerKart);
     root.add(playerKart.rootGroup);
     this.assetLoader.loadCarModel(playerCar.modelFile, playerCar.tintHex).then((model) => {
+      if (this.destroyed || generation !== this.rebuildGeneration) {
+        this.assetLoader.disposeObjectResources(model);
+        return;
+      }
       playerKart.setModel(model);
     });
 
@@ -309,6 +344,10 @@ export class RaceSceneComponent {
       this.aiDrivers.set(kart.id, new AiDriver(idx));
       root.add(kart.rootGroup);
       this.assetLoader.loadCarModel(car.modelFile, car.tintHex).then((model) => {
+        if (this.destroyed || generation !== this.rebuildGeneration) {
+          this.assetLoader.disposeObjectResources(model);
+          return;
+        }
         kart.setModel(model);
       });
     });
@@ -333,6 +372,7 @@ export class RaceSceneComponent {
     this.countdownTimer = 3.6;
     this.lastCountdownShown = 4;
     this.startRevGauge = 0;
+    this.goBannerTimer = 0;
     this.feedbackText = '';
     this.feedbackTimer = 0;
     this.finalLapBannerTimer = 0;
@@ -367,15 +407,19 @@ export class RaceSceneComponent {
       this.gameState.countdownValue.set(displayNum);
       if (displayNum === 0) {
         this.audioService.playCountdownBeep(true);
-        // Check Start Boost sweet spot!
+        this.goBannerTimer = 0.85;
+        // Check Start Boost sweet spot (55% - 90%) and Overrev (> 90%) with no dead zone
         if (this.startRevGauge >= 0.55 && this.startRevGauge <= 0.9) {
           player.grantBoost(1.5, KART_CONSTANTS.BOOST_MAX_SPEED);
-          this.showFeedback('BOOST START!', '#4ade80', 1.5);
+          this.showFeedback('¡SALIDA TURBO!', '#4ade80', 1.5);
           this.audioService.playCtrBoost(2, true);
-        } else if (this.startRevGauge > 0.92) {
-          this.showFeedback('OVERREV!', '#f87171', 1.0);
+        } else if (this.startRevGauge > 0.9) {
+          player.applyStall(0.75);
+          this.showFeedback('¡SOBRERREVOLUCIÓN!', '#f87171', 1.15);
+          this.audioService.playBump();
         }
         this.gameState.phase.set('racing');
+        this.hudUpdateAccum = 1; // Push GO! banner immediately on next HUD update
       } else {
         this.audioService.playCountdownBeep(false);
       }
@@ -395,13 +439,13 @@ export class RaceSceneComponent {
       onTrickBoost: () => this.audioService.playTrickBoost(),
       onBoostPad: () => this.audioService.playCtrBoost(1, false),
       onFeedback: (text, color) => this.showFeedback(text, color, 0.95),
-      onLapChange: (_lap, isFinal) => {
+      onLapChange: (lap, isFinal) => {
         this.audioService.playLapComplete(isFinal);
         if (isFinal) {
           this.finalLapBannerTimer = 2.6;
-          this.showFeedback('FINAL LAP!', '#fde047', 2.2);
+          this.showFeedback('¡ÚLTIMA VUELTA!', '#fde047', 2.2);
         } else {
-          this.showFeedback(`LAP ${_lap}/${this.totalLaps}`, '#38bdf8', 1.5);
+          this.showFeedback(`VUELTA ${lap}/${this.totalLaps}`, '#38bdf8', 1.5);
         }
       },
       onFinish: () => {
@@ -478,6 +522,7 @@ export class RaceSceneComponent {
   private resolveKartCollisions(): void {
     const minDist = KART_CONSTANTS.COLLISION_RADIUS * 2;
     const minDistSq = minDist * minDist;
+    const maxLat = this.track.wallOffset - 1.5;
 
     for (let i = 0; i < this.karts.length; i++) {
       for (let j = i + 1; j < this.karts.length; j++) {
@@ -499,6 +544,23 @@ export class RaceSceneComponent {
           b.position.x += nx * overlap;
           b.position.z += nz * overlap;
 
+          // Mild arcade speed exchange on contact so bumps feel tangible
+          const avgSpeed = (a.speed + b.speed) * 0.5;
+          a.speed += (avgSpeed - a.speed) * 0.18;
+          b.speed += (avgSpeed - b.speed) * 0.18;
+
+          // Re-clamp against track guardrails so collisions cannot push karts outside walls
+          for (const k of [a, b]) {
+            const proj = this.track.projectPoint(k.position, k.sampleIndex);
+            if (Math.abs(proj.lateralOffset) > maxLat) {
+              const sign = proj.lateralOffset >= 0 ? 1 : -1;
+              const push = Math.abs(proj.lateralOffset) - maxLat;
+              k.position.x -= proj.right.x * sign * push;
+              k.position.z -= proj.right.z * sign * push;
+            }
+            k.rootGroup.position.copy(k.position);
+          }
+
           if ((a.isPlayer || b.isPlayer) && this.bumpCooldown <= 0) {
             this.audioService.playBump();
             this.bumpCooldown = 0.25;
@@ -517,21 +579,30 @@ export class RaceSceneComponent {
 
   private finalizeRaceResults(): void {
     const sorted = [...this.karts].sort((a, b) => b.totalProgress - a.totalProgress);
+    let prevTimeMs = 0;
+
     const results: RaceResult[] = sorted.map((k, idx) => {
-      // Estimate finish time for AI karts still on track
+      // Estimate finish time for AI karts still on track while keeping times strictly monotonic with rank
       let timeMs = k.finishTimeMs;
       if (!k.finished) {
-        const remainingLaps = Math.max(0.02, this.totalLaps - (k.lap - 1 + k.t));
+        const normalizedT = k.lap === 1 && k.highestSector === 0 && k.t > 0.85 ? k.t - 1 : k.t;
+        const remainingLaps = Math.max(0.02, this.totalLaps - (k.lap - 1 + normalizedT));
         const estimatedMsPerLap = Math.max(22000, this.elapsedRaceMs / this.totalLaps);
-        timeMs = this.elapsedRaceMs + remainingLaps * estimatedMsPerLap * 0.92;
+        timeMs = Math.max(this.elapsedRaceMs + 150, this.elapsedRaceMs + remainingLaps * estimatedMsPerLap * 0.92);
+        if (timeMs <= prevTimeMs) {
+          timeMs = prevTimeMs + 180;
+        }
       }
+      const roundedTimeMs = Math.round(timeMs);
+      prevTimeMs = Math.max(prevTimeMs, roundedTimeMs);
+
       return {
         id: k.id,
         name: k.name,
         colorHex: k.colorHex,
         isPlayer: k.isPlayer,
         rank: idx + 1,
-        finishTimeMs: Math.round(timeMs),
+        finishTimeMs: roundedTimeMs,
       };
     });
     this.gameState.results.set(results);
@@ -649,6 +720,7 @@ export class RaceSceneComponent {
       startRevGauge: isCountdown ? this.startRevGauge : 0,
       feedbackText: this.feedbackText,
       feedbackColor: this.feedbackColor,
+      goBanner: this.goBannerTimer > 0,
       finalLapBanner: this.finalLapBannerTimer > 0,
       isAirborne: !player.isGrounded,
       canTrick: player.canTrick && !player.trickDone,

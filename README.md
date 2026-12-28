@@ -1,59 +1,34 @@
-# Threejs
+# Turbo Drift GP
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 21.2.7.
+Juego arcade de carreras de karts en 3D construido con **Angular 21**, **Three.js** (`angular-three`), **Tailwind CSS v4** y **Web Audio API**.
 
-## Development server
+## Características
 
-To start a local development server, run:
+- **Circuito procedural 3D** (*Emerald Bay Circuit*) basado en spline `CatmullRomCurve3` con elevación, rampas, *boost pads* animados, pianos, guardarraíles y props 3D de *Kenney Racing Kit*.
+- **Derrape estilo CTR (x3)**: salto (*hop*), carga de barra con zonas *Bien* y *Perfecto*, encadenamiento hasta `x3` y reserva acumulable de turbo.
+- **Salida Turbo**: acelera durante la cuenta regresiva dentro de la zona verde (`55%–90%`) para salir con impulso (pasarse de `90%` provoca sobrerrevolución temporal).
+- **Rampas y trucos aéreos**: pulsa salto en el aire tras una rampa para hacer un giro 360° y ganar turbo al aterrizar.
+- **4 autos seleccionables** con estadísticas diferenciadas (velocidad punta, derrape y aceleración) frente a **5 rivales IA** con trazadas variadas y *rubber-banding* suave.
+- **Audio procedural** con Web Audio API (motor dinámico, derrape, efectos de turbo, trucos, vueltas y colisiones).
+- **Controles de teclado y Gamepad**.
 
-```bash
-ng serve
-```
+## Controles
 
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
+| Acción | Teclado | Gamepad |
+| --- | --- | --- |
+| Acelerar | `W` / `↑` | `R2` / `A` |
+| Frenar / Reversa | `S` / `↓` | `L2` / `B` |
+| Girar | `A` / `D` o `←` / `→` | Stick izquierdo / D-pad |
+| Salto / Derrape / Truco | `Espacio` | `R1` |
+| Turbo CTR (timing) | `Shift` | `L1` / `X` |
+| Reubicar en pista | `R` | — |
+| Pausa | `P` / `Esc` | `Start` |
 
-## Code scaffolding
-
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
-
-```bash
-ng generate component component-name
-```
-
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
-
-```bash
-ng generate --help
-```
-
-## Building
-
-To build the project run:
+## Desarrollo
 
 ```bash
-ng build
+npm install
+npm start       # Servidor de desarrollo en http://localhost:4200
+npm test        # Pruebas unitarias con Vitest
+npm run build   # Compilación de producción en dist/
 ```
-
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
-
-## Running unit tests
-
-To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:
-
-```bash
-ng test
-```
-
-## Running end-to-end tests
-
-For end-to-end (e2e) testing, run:
-
-```bash
-ng e2e
-```
-
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.

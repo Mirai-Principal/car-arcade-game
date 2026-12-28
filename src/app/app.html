@@ -29,6 +29,16 @@
         <p class="mt-2.5 text-sm md:text-base font-medium text-sky-100 drop-shadow">
           Kart Racing Arcade &bull; Derrape CTR x3 &bull; Saltos con Truco
         </p>
+        @if (!gameState.assetsLoaded()) {
+          <div
+            role="progressbar"
+            aria-label="Cargando escenario 3D"
+            class="mt-3 inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-slate-950/75 border border-sky-300/35 text-xs font-bold text-sky-200 backdrop-blur-md"
+          >
+            <span class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping"></span>
+            Cargando escenario 3D...
+          </div>
+        }
       </div>
 
       <!-- Car Selector + Start Button -->
@@ -38,6 +48,7 @@
             <button
               type="button"
               (click)="selectCar(car.id)"
+              [attr.aria-pressed]="gameState.selectedCarId() === car.id"
               class="group relative flex flex-col p-3.5 rounded-2xl border-2 text-left transition-all duration-150 cursor-pointer backdrop-blur-md"
               [class]="
                 gameState.selectedCarId() === car.id
@@ -114,9 +125,9 @@
         >
           <span><kbd class="px-1.5 py-0.5 rounded bg-white/15 text-white font-mono">W/S ↑/↓</kbd> Acelerar / Frenar</span>
           <span><kbd class="px-1.5 py-0.5 rounded bg-white/15 text-white font-mono">A/D ←/→</kbd> Girar</span>
-          <span><kbd class="px-1.5 py-0.5 rounded bg-amber-400/25 text-amber-300 font-mono">Space</kbd> Hop / Drift / Truco</span>
-          <span><kbd class="px-1.5 py-0.5 rounded bg-emerald-400/25 text-emerald-300 font-mono">Shift</kbd> Boost CTR (timing)</span>
-          <span><kbd class="px-1.5 py-0.5 rounded bg-white/15 text-white font-mono">R</kbd> Reset</span>
+          <span><kbd class="px-1.5 py-0.5 rounded bg-amber-400/25 text-amber-300 font-mono">Espacio</kbd> Salto / Derrape / Truco</span>
+          <span><kbd class="px-1.5 py-0.5 rounded bg-emerald-400/25 text-emerald-300 font-mono">Shift</kbd> Turbo CTR (ritmo)</span>
+          <span><kbd class="px-1.5 py-0.5 rounded bg-white/15 text-white font-mono">R</kbd> Reubicar</span>
           <span class="text-sky-300">Soporta Gamepad</span>
         </div>
       </div>
@@ -129,14 +140,10 @@
       <div
         class="text-8xl md:text-[10rem] font-black italic arcade-text-shadow animate-pop-in"
         [class]="
-          gameState.countdownValue() === 0
-            ? 'text-emerald-400'
-            : gameState.countdownValue() === 1
-              ? 'text-amber-400'
-              : 'text-white'
+          gameState.countdownValue() === 1 ? 'text-amber-400' : 'text-white'
         "
       >
-        {{ gameState.countdownValue() === 0 ? 'GO!' : gameState.countdownValue() }}
+        {{ gameState.countdownValue() }}
       </div>
 
       <!-- Start Boost Rev Meter -->
@@ -155,7 +162,7 @@
             class="h-full transition-all duration-75 rounded-full"
             [style.width.%]="gameState.hud().startRevGauge * 100"
             [class]="
-              gameState.hud().startRevGauge > 0.92
+              gameState.hud().startRevGauge > 0.9
                 ? 'bg-red-500'
                 : gameState.hud().startRevGauge >= 0.55
                   ? 'bg-emerald-400'
@@ -169,7 +176,10 @@
 
   <!-- ==================== RACING HUD ==================== -->
   @if (gameState.phase() === 'racing' || gameState.phase() === 'paused') {
-    <div class="absolute inset-0 pointer-events-none p-4 md:p-6 flex flex-col justify-between">
+    <div
+      class="absolute inset-0 pointer-events-none p-4 md:p-6 flex flex-col justify-between"
+      [attr.inert]="gameState.phase() === 'paused' ? '' : null"
+    >
       <!-- Top Row -->
       <div class="flex items-start justify-between">
         <!-- Top-Left: Position, Lap, Timer -->
@@ -208,9 +218,10 @@
           <button
             type="button"
             (click)="toggleMute()"
+            [attr.aria-pressed]="gameState.muted()"
             class="px-3.5 py-2.5 rounded-xl bg-slate-950/75 hover:bg-slate-900 border border-white/20 text-white text-xs font-black uppercase tracking-wider backdrop-blur-md cursor-pointer"
           >
-            {{ gameState.muted() ? '🔇 Off' : '🔊 Audio' }}
+            {{ gameState.muted() ? '🔇 Silenciado' : '🔊 Audio' }}
           </button>
           <button
             type="button"
@@ -222,8 +233,20 @@
         </div>
       </div>
 
+      <!-- Center GO! Banner when race starts -->
+      @if (gameState.hud().goBanner && gameState.phase() === 'racing') {
+        <div class="absolute inset-0 flex items-center justify-center pointer-events-none">
+          <div class="text-8xl md:text-[10rem] font-black italic text-emerald-400 arcade-text-shadow animate-pop-in">
+            ¡YA!
+          </div>
+        </div>
+      }
+
       <!-- Center-Top Callout Badges -->
-      <div class="absolute top-24 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2">
+      <div
+        aria-live="polite"
+        class="absolute top-24 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2"
+      >
         @if (gameState.hud().wrongWay) {
           <div
             class="px-6 py-2 rounded-xl bg-red-600/95 border-2 border-white text-white text-2xl font-black italic tracking-wider animate-pulse-fast shadow-2xl"
@@ -231,7 +254,14 @@
             ⚠ SENTIDO CONTRARIO
           </div>
         }
-        @if (gameState.hud().feedbackText) {
+        @if (gameState.hud().finalLapBanner) {
+          <div
+            class="px-7 py-2 rounded-2xl bg-gradient-to-r from-amber-500 via-yellow-300 to-amber-500 border-2 border-white text-slate-950 text-2xl md:text-3xl font-black italic tracking-widest uppercase shadow-2xl animate-pulse-fast"
+          >
+            🏁 ¡ÚLTIMA VUELTA!
+          </div>
+        }
+        @if (gameState.hud().feedbackText && !gameState.hud().finalLapBanner) {
           <div
             class="px-5 py-1.5 rounded-full bg-slate-950/80 border border-white/25 text-2xl md:text-3xl font-black italic tracking-wide arcade-text-shadow animate-pop-in"
             [style.color]="gameState.hud().feedbackColor"
@@ -243,7 +273,13 @@
           <div
             class="px-4 py-1 rounded-full bg-sky-500/90 border border-white text-slate-950 text-xs font-black uppercase tracking-wider animate-pulse-fast"
           >
-            SPACE = TRUCO!
+            ¡ESPACIO = TRUCO!
+          </div>
+        } @else if (gameState.hud().isAirborne) {
+          <div
+            class="px-3.5 py-0.5 rounded-full bg-slate-950/75 border border-sky-300/40 text-sky-200 text-[11px] font-extrabold uppercase tracking-wider"
+          >
+            En el aire
           </div>
         }
       </div>
@@ -254,7 +290,12 @@
         <div
           class="w-36 h-36 md:w-44 md:h-44 p-2 rounded-2xl bg-slate-950/70 border border-white/20 backdrop-blur-md shadow-xl"
         >
-          <svg viewBox="0 0 100 100" class="w-full h-full">
+          <svg
+            viewBox="0 0 100 100"
+            role="img"
+            aria-label="Minimapa del circuito"
+            class="w-full h-full"
+          >
             <path
               [attr.d]="gameState.minimapPath()"
               fill="none"
@@ -320,13 +361,13 @@
             <div class="flex items-center justify-between mb-1.5">
               <div class="flex items-center gap-1.5">
                 <span class="text-[11px] font-black uppercase tracking-wider text-sky-200">
-                  CTR Drift
+                  Derrape CTR
                 </span>
                 @if (isInBoostZone()) {
                   <span
                     class="px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 text-[10px] font-black animate-pulse-fast"
                   >
-                    SHIFT!
+                    ¡SHIFT!
                   </span>
                 }
               </div>
@@ -426,12 +467,15 @@
   <!-- ==================== PAUSE MODAL ==================== -->
   @if (gameState.phase() === 'paused') {
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="pause-modal-title"
       class="absolute inset-0 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm pointer-events-auto"
     >
       <div
         class="w-full max-w-sm p-7 rounded-3xl bg-slate-900/95 border border-white/20 shadow-2xl text-center"
       >
-        <h2 class="text-4xl font-black italic text-white mb-6 arcade-text-shadow">PAUSA</h2>
+        <h2 id="pause-modal-title" class="text-4xl font-black italic text-white mb-6 arcade-text-shadow">PAUSA</h2>
         <div class="flex flex-col gap-3">
           <button
             type="button"
@@ -462,6 +506,9 @@
   <!-- ==================== FINISH / PODIUM MODAL ==================== -->
   @if (gameState.phase() === 'finished') {
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="finish-modal-title"
       class="absolute inset-0 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm pointer-events-auto"
     >
       <div
@@ -473,7 +520,7 @@
           >
             Carrera Finalizada
           </span>
-          <h2 class="text-5xl font-black italic text-white arcade-text-shadow">
+          <h2 id="finish-modal-title" class="text-5xl font-black italic text-white arcade-text-shadow">
             @if (playerResult(); as pr) {
               {{ pr.rank }}<span class="text-amber-400">{{ getOrdinal(pr.rank) }}</span> LUGAR
             }

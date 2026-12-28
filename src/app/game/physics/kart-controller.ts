@@ -80,6 +80,7 @@ export class KartEntity {
   pendingTrickBoost = false;
   boostPadCooldown = 0;
   rampLaunchCooldown = 0;
+  stallTimer = 0;
 
   // Race progress
   sampleIndex = 0;
@@ -141,8 +142,35 @@ export class KartEntity {
   }
 
   setModel(model: THREE.Group): void {
-    this.modelContainer.clear();
+    this.disposeModelContainer();
     this.modelContainer.add(model);
+  }
+
+  private disposeModelContainer(): void {
+    this.modelContainer.traverse((child) => {
+      if (!(child as THREE.Mesh).isMesh) return;
+      const mesh = child as THREE.Mesh;
+      if (mesh.geometry?.userData?.['disposeGeometry']) {
+        mesh.geometry.dispose();
+      }
+      const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
+      for (const mat of mats) {
+        if (mat.userData?.['disposeMaterial']) {
+          mat.dispose();
+        }
+      }
+    });
+    this.modelContainer.clear();
+  }
+
+  dispose(): void {
+    this.disposeModelContainer();
+    this.leftFlame.geometry.dispose();
+    (this.leftFlame.material as THREE.Material).dispose();
+    (this.rightFlame.material as THREE.Material).dispose();
+    this.leftSpark.geometry.dispose();
+    (this.leftSpark.material as THREE.Material).dispose();
+    (this.rightSpark.material as THREE.Material).dispose();
   }
 
   placeOnGrid(track: TrackSpline, gridSlot: number): void {
@@ -184,6 +212,7 @@ export class KartEntity {
     this.pendingTrickBoost = false;
     this.boostPadCooldown = 0;
     this.rampLaunchCooldown = 0;
+    this.stallTimer = 0;
 
     this.t = startT;
     this.sampleIndex = Math.floor(startT * track.sampleCount) % track.sampleCount;
@@ -202,6 +231,12 @@ export class KartEntity {
     this.speed = Math.max(this.speed, kickSpeed);
   }
 
+  applyStall(durationSec: number): void {
+    this.stallTimer = Math.max(this.stallTimer, durationSec);
+    this.boostReserve = 0;
+    this.speed = Math.min(this.speed, 8);
+  }
+
   resetToTrack(track: TrackSpline): void {
     const s = track.samples[this.sampleIndex];
     this.position.set(s.point.x, s.point.y + 0.5, s.point.z);
@@ -210,9 +245,20 @@ export class KartEntity {
     this.verticalVelocity = 0;
     this.isGrounded = true;
     this.isDrifting = false;
+    this.driftDir = 0;
     this.driftGauge = 0;
     this.driftCombo = 0;
     this.driftZone = 'none';
+    this.canTrick = false;
+    this.trickDone = false;
+    this.pendingTrickBoost = false;
+    this.trickSpinAngle = 0;
+    this.visualDriftYaw = 0;
+    this.visualRoll = 0;
+    this.visualPitch = 0;
+    this.stallTimer = 0;
+    this.wrongWay = false;
+    this.syncVisualTransform(0);
   }
 
   step(
@@ -231,6 +277,7 @@ export class KartEntity {
 
     this.boostPadCooldown = Math.max(0, this.boostPadCooldown - dt);
     this.rampLaunchCooldown = Math.max(0, this.rampLaunchCooldown - dt);
+    this.stallTimer = Math.max(0, this.stallTimer - dt);
     if (this.missedFlashTimer > 0) {
       this.missedFlashTimer = Math.max(0, this.missedFlashTimer - dt);
       if (this.missedFlashTimer === 0 && this.driftZone === 'missed') {
@@ -243,7 +290,8 @@ export class KartEntity {
     this.sampleIndex = proj.sampleIndex;
 
     // Determine active max speed
-    const isBoosting = this.boostReserve > 0;
+    const isStalled = this.stallTimer > 0;
+    const isBoosting = !isStalled && this.boostReserve > 0;
     if (isBoosting) {
       this.boostReserve = Math.max(0, this.boostReserve - dt);
     }
@@ -251,7 +299,9 @@ export class KartEntity {
     const baseMax = (KART_CONSTANTS.BASE_MAX_SPEED + this.statTopSpeedBonus) * speedMultiplier;
     const boostMax = (KART_CONSTANTS.BOOST_MAX_SPEED + this.statTopSpeedBonus * 0.6) * speedMultiplier;
     let targetMax = baseMax;
-    if (isBoosting) {
+    if (isStalled) {
+      targetMax = 12;
+    } else if (isBoosting) {
       targetMax = boostMax;
     } else if (proj.offRoad && this.isGrounded) {
       targetMax = KART_CONSTANTS.OFFROAD_MAX_SPEED;
@@ -259,7 +309,8 @@ export class KartEntity {
 
     // Acceleration / Braking
     if (input.throttle > 0.05) {
-      const accel = (KART_CONSTANTS.ACCEL + this.statAccelBonus + (isBoosting ? 24 : 0)) * input.throttle;
+      const stallFactor = isStalled ? 0.35 : 1;
+      const accel = (KART_CONSTANTS.ACCEL + this.statAccelBonus + (isBoosting ? 24 : 0)) * input.throttle * stallFactor;
       if (this.speed < targetMax) {
         this.speed = Math.min(targetMax, this.speed + accel * dt);
       } else {
@@ -292,7 +343,7 @@ export class KartEntity {
         this.trickDone = true;
         this.pendingTrickBoost = true;
         this.trickSpinAngle = 0.01;
-        cb?.onFeedback?.('TRICK!', '#38bdf8');
+        cb?.onFeedback?.('¡TRUCO!', '#38bdf8');
       }
     }
 
@@ -321,7 +372,7 @@ export class KartEntity {
             this.driftGauge = 0;
             this.driftZone = 'missed';
             this.missedFlashTimer = 0.28;
-            cb?.onFeedback?.('MISS!', '#f87171');
+            cb?.onFeedback?.('¡FALLO!', '#f87171');
           } else if (this.driftGauge >= KART_CONSTANTS.DRIFT_PERFECT_START) {
             this.driftZone = 'perfect';
           } else if (this.driftGauge >= KART_CONSTANTS.DRIFT_GOOD_START) {
@@ -339,19 +390,19 @@ export class KartEntity {
             this.driftZone = 'charging';
             this.grantBoost(1.45, baseMax + 18);
             cb?.onCtrBoost?.(this.driftCombo, true);
-            cb?.onFeedback?.(`PERFECT! x${this.driftCombo}`, '#4ade80');
+            cb?.onFeedback?.(`¡PERFECTO! x${this.driftCombo}`, '#4ade80');
           } else if (this.driftZone === 'good') {
             this.driftCombo++;
             this.driftGauge = 0;
             this.driftZone = 'charging';
             this.grantBoost(0.95, baseMax + 12);
             cb?.onCtrBoost?.(this.driftCombo, false);
-            cb?.onFeedback?.(`GOOD! x${this.driftCombo}`, '#facc15');
+            cb?.onFeedback?.(`¡BIEN! x${this.driftCombo}`, '#facc15');
           } else if (this.driftZone === 'charging') {
             this.driftGauge = 0;
             this.driftZone = 'missed';
             this.missedFlashTimer = 0.25;
-            cb?.onFeedback?.('TOO EARLY!', '#fb923c');
+            cb?.onFeedback?.('¡MUY PRONTO!', '#fb923c');
           }
         }
       } else {
@@ -419,7 +470,7 @@ export class KartEntity {
           this.pendingTrickBoost = false;
           this.grantBoost(1.35, boostMax);
           cb?.onTrickBoost?.();
-          cb?.onFeedback?.('TRICK BOOST!', '#38bdf8');
+          cb?.onFeedback?.('¡TURBO TRUCO!', '#38bdf8');
         }
         this.canTrick = false;
         this.trickDone = false;
@@ -436,7 +487,7 @@ export class KartEntity {
       this.boostPadCooldown = 0.65;
       this.grantBoost(1.25, boostMax);
       cb?.onBoostPad?.();
-      cb?.onFeedback?.('BOOST PAD!', '#22d3ee');
+      cb?.onFeedback?.('¡TURBO PAD!', '#22d3ee');
     }
 
     // Wrong way detection

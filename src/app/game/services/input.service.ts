@@ -57,7 +57,7 @@ export class InputService implements OnDestroy {
     window.addEventListener('blur', this.onBlur);
   }
 
-  setPauseHandler(cb: () => void): void {
+  setPauseHandler(cb: (() => void) | null): void {
     this.pauseCallback = cb;
   }
 

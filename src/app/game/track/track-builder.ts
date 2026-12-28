@@ -5,7 +5,9 @@ import { TrackSpline } from './track-spline';
 export interface TrackBuildResult {
   group: THREE.Group;
   boostPadMaterials: THREE.MeshStandardMaterial[];
+  boostPadTexture: THREE.CanvasTexture;
   propsPromise: Promise<void>;
+  dispose: () => void;
 }
 
 function createAsphaltTexture(): THREE.CanvasTexture {
@@ -496,10 +498,37 @@ export function buildTrack(
     group.add(rampGroup);
   }
 
+  // Track procedural resources created in buildTrack so they can be cleanly disposed on destroy
+  const proceduralGeometries = new Set<THREE.BufferGeometry>();
+  const proceduralMaterials = new Set<THREE.Material>();
+  const proceduralTextures = new Set<THREE.Texture>();
+
+  group.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const mesh = child as THREE.Mesh;
+    if (mesh.geometry) proceduralGeometries.add(mesh.geometry);
+    const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
+    for (const mat of mats) {
+      proceduralMaterials.add(mat);
+      const stdMat = mat as THREE.MeshStandardMaterial;
+      if (stdMat.map) proceduralTextures.add(stdMat.map);
+      if (stdMat.emissiveMap) proceduralTextures.add(stdMat.emissiveMap);
+    }
+  });
+
   // 9. Async placement of Kenney Racing Kit GLB Props around the circuit
   const propsPromise = populateTrackProps(group, track, assetLoader);
 
-  return { group, boostPadMaterials, propsPromise };
+  const dispose = () => {
+    for (const tex of proceduralTextures) tex.dispose();
+    for (const mat of proceduralMaterials) mat.dispose();
+    for (const geom of proceduralGeometries) geom.dispose();
+    proceduralTextures.clear();
+    proceduralMaterials.clear();
+    proceduralGeometries.clear();
+  };
+
+  return { group, boostPadMaterials, boostPadTexture: boostTex, propsPromise, dispose };
 }
 
 async function populateTrackProps(
