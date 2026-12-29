@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TRACK_DEFINITIONS, TrackDefinition } from './tracks.config';
 
 export interface TrackSample {
   point: THREE.Vector3;
@@ -41,9 +42,10 @@ export interface TrackProjection {
 }
 
 export class TrackSpline {
-  readonly roadWidth = 24;
-  readonly halfRoad = 12;
-  readonly wallOffset = 17.5;
+  readonly definition: TrackDefinition;
+  readonly roadWidth: number;
+  readonly halfRoad: number;
+  readonly wallOffset: number;
   readonly sampleCount = 420;
   readonly totalLength: number;
 
@@ -54,24 +56,13 @@ export class TrackSpline {
 
   private minimapBounds = { minX: -100, maxX: 100, minZ: -100, maxZ: 100 };
 
-  constructor() {
-    // Circuit 1: "Emerald Bay Circuit" — Balanced CTR/Mario Circuit layout
-    // Wide straight start/finish at y=0, long sweeping turns for x3 CTR drifts,
-    // gentle hill crest with a jump ramp, back straight with boost pads, sweeping hairpin.
-    const controlPoints = [
-      new THREE.Vector3(0, 0, -55),
-      new THREE.Vector3(0, 0, 20),
-      new THREE.Vector3(0, 0, 88),
-      new THREE.Vector3(24, 0.5, 148),
-      new THREE.Vector3(88, 2.2, 168),
-      new THREE.Vector3(148, 4.5, 134),
-      new THREE.Vector3(172, 6.2, 66),
-      new THREE.Vector3(162, 5.2, -12),
-      new THREE.Vector3(132, 2.8, -82),
-      new THREE.Vector3(114, 1.0, -142),
-      new THREE.Vector3(64, 0, -172),
-      new THREE.Vector3(16, 0, -142),
-    ];
+  constructor(definition: TrackDefinition = TRACK_DEFINITIONS[0]) {
+    this.definition = definition;
+    this.roadWidth = definition.roadWidth;
+    this.halfRoad = definition.roadWidth * 0.5;
+    this.wallOffset = definition.wallOffset;
+
+    const controlPoints = definition.controlPoints.map(([x, y, z]) => new THREE.Vector3(x, y, z));
 
     this.curve = new THREE.CatmullRomCurve3(controlPoints, true, 'centripetal', 0.5);
     this.totalLength = this.curve.getLength();
@@ -107,18 +98,8 @@ export class TrackSpline {
       this.samples[i].curvature = Math.acos(dot) * 0.25;
     }
 
-    // 3 Boost Pads placed strategically on straights and drift exits
-    this.boostPads = [
-      { t: 0.22, lateralOffset: -3.2, length: 10, width: 5.8 },
-      { t: 0.58, lateralOffset: 3.0, length: 10, width: 5.8 },
-      { t: 0.86, lateralOffset: 0.0, length: 10, width: 6.2 },
-    ];
-
-    // 1 Main Jump Ramp near the crest + 1 Secondary Shortcut/Bonus Ramp
-    this.ramps = [
-      { t: 0.36, lateralOffset: 0, length: 15, width: 11.5, height: 3.4, launchVy: 17.5 },
-      { t: 0.72, lateralOffset: -3.8, length: 11, width: 7.5, height: 2.3, launchVy: 14.0 },
-    ];
+    this.boostPads = definition.boostPads.map((pad) => ({ ...pad }));
+    this.ramps = definition.ramps.map((ramp) => ({ ...ramp }));
 
     // Compute minimap bounds
     let minX = Infinity;

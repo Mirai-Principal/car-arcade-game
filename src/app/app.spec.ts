@@ -4,7 +4,9 @@ import { FrameInput, SELECTABLE_CARS } from './game/models/game.models';
 import { KART_CONSTANTS, KartEntity } from './game/physics/kart-controller';
 import { GameStateService } from './game/services/game-state.service';
 import { InputService } from './game/services/input.service';
+import { RecordsService } from './game/services/records.service';
 import { TrackSpline } from './game/track/track-spline';
+import { TRACK_DEFINITIONS, getTrackDefinition } from './game/track/tracks.config';
 
 const IDLE_INPUT: FrameInput = {
   throttle: 0,
@@ -335,5 +337,78 @@ describe('Turbo Drift GP Core', () => {
 
     expect(() => kart.dispose()).not.toThrow();
     expect(kart.modelContainer.children.length).toBe(0);
+  });
+
+  it('builds all 3 themed circuits cleanly without self-intersections and updates selectedTrackId', () => {
+    expect(TRACK_DEFINITIONS.length).toBe(3);
+
+    const ids = new Set(TRACK_DEFINITIONS.map((t) => t.id));
+    expect(ids.size).toBe(3);
+
+    for (const def of TRACK_DEFINITIONS) {
+      const spline = new TrackSpline(def);
+      expect(spline.totalLength).toBeGreaterThan(600);
+      expect(spline.boostPads.length).toBeGreaterThanOrEqual(3);
+      expect(spline.ramps.length).toBeGreaterThanOrEqual(2);
+
+      const minimap = spline.getMinimapData();
+      expect(minimap.path.startsWith('M ')).toBe(true);
+      expect(minimap.path.endsWith('Z')).toBe(true);
+
+      // Verify non-adjacent spline samples stay safely separated (no road overlap)
+      const n = spline.samples.length;
+      const minClearanceSq = (def.wallOffset * 2) ** 2;
+      for (let i = 0; i < n; i += 6) {
+        const a = spline.samples[i].point;
+        for (let j = i + 45; j < n; j += 6) {
+          if (n - (j - i) < 45) continue;
+          const b = spline.samples[j].point;
+          const dSq = (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
+          expect(dSq).toBeGreaterThan(minClearanceSq);
+        }
+      }
+    }
+
+    const state = new GameStateService();
+    state.assetsLoaded.set(true);
+    state.selectTrack('neon-midnight');
+    expect(state.selectedTrackId()).toBe('neon-midnight');
+    expect(state.assetsLoaded()).toBe(false);
+    expect(getTrackDefinition('unknown-id').id).toBe('emerald-bay');
+  });
+
+  it('persists best race time, best lap time, and best rank per circuit in localStorage', () => {
+    window.localStorage.clear();
+    const records = new RecordsService();
+
+    expect(records.getRecord('emerald-bay').bestRaceMs).toBeNull();
+    expect(records.recordLap('emerald-bay', 28450, 'red')).toBe(true);
+    expect(records.recordLap('emerald-bay', 29100, 'red')).toBe(false);
+    expect(records.recordLap('emerald-bay', 27120, 'green')).toBe(true);
+
+    const firstFinish = records.recordRaceFinish('emerald-bay', 86500, 2, 'green');
+    expect(firstFinish.isNewRaceRecord).toBe(true);
+    expect(firstFinish.isNewBestRank).toBe(true);
+
+    const slowerFinish = records.recordRaceFinish('emerald-bay', 91000, 3, 'red');
+    expect(slowerFinish.isNewRaceRecord).toBe(false);
+    expect(slowerFinish.isNewBestRank).toBe(false);
+
+    const fasterFinish = records.recordRaceFinish('emerald-bay', 83200, 1, 'orange');
+    expect(fasterFinish.isNewRaceRecord).toBe(true);
+    expect(fasterFinish.isNewBestRank).toBe(true);
+
+    // Reloading service reads persisted records from localStorage
+    const reloaded = new RecordsService();
+    const saved = reloaded.getRecord('emerald-bay');
+    expect(saved.bestRaceMs).toBe(83200);
+    expect(saved.bestRaceCarId).toBe('orange');
+    expect(saved.bestLapMs).toBe(27120);
+    expect(saved.bestLapCarId).toBe('green');
+    expect(saved.bestRank).toBe(1);
+    expect(saved.racesCompleted).toBe(3);
+
+    reloaded.clearRecords();
+    expect(reloaded.getRecord('emerald-bay').bestRaceMs).toBeNull();
   });
 });

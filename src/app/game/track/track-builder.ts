@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AssetLoaderService } from '../services/asset-loader.service';
 import { TrackSpline } from './track-spline';
+import { TrackTheme } from './tracks.config';
 
 export interface TrackBuildResult {
   group: THREE.Group;
@@ -10,22 +11,21 @@ export interface TrackBuildResult {
   dispose: () => void;
 }
 
-function createAsphaltTexture(): THREE.CanvasTexture {
+function createAsphaltTexture(theme: TrackTheme): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
   // Base dark asphalt
-  ctx.fillStyle = '#334155';
+  ctx.fillStyle = theme.asphaltBaseHex;
   ctx.fillRect(0, 0, 512, 512);
 
   // Subtle asphalt grain noise
   for (let i = 0; i < 6500; i++) {
     const x = Math.random() * 512;
     const y = Math.random() * 512;
-    const v = 42 + Math.floor(Math.random() * 28);
-    ctx.fillStyle = `rgb(${v}, ${v + 4}, ${v + 12})`;
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.08)';
     ctx.fillRect(x, y, 2, 2);
   }
 
@@ -35,12 +35,12 @@ function createAsphaltTexture(): THREE.CanvasTexture {
   ctx.fillRect(486, 0, 12, 512);
 
   // Slight dark shoulder tint
-  ctx.fillStyle = '#1e293b';
+  ctx.fillStyle = theme.asphaltShoulderHex;
   ctx.fillRect(0, 0, 14, 512);
   ctx.fillRect(498, 0, 14, 512);
 
-  // Dashed yellow/white racing center line
-  ctx.fillStyle = '#fde047';
+  // Dashed racing center line
+  ctx.fillStyle = theme.asphaltCenterLineHex;
   for (let y = 0; y < 512; y += 128) {
     ctx.fillRect(251, y + 18, 10, 68);
   }
@@ -53,7 +53,7 @@ function createAsphaltTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createCurbTexture(): THREE.CanvasTexture {
+function createCurbTexture(theme: TrackTheme): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 64;
   canvas.height = 256;
@@ -61,7 +61,7 @@ function createCurbTexture(): THREE.CanvasTexture {
 
   const stripeH = 64;
   for (let i = 0; i < 4; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#ef4444' : '#f8fafc';
+    ctx.fillStyle = i % 2 === 0 ? theme.curbColorA : theme.curbColorB;
     ctx.fillRect(0, i * stripeH, 64, stripeH);
   }
 
@@ -92,17 +92,17 @@ function createCheckerTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createGrassTexture(): THREE.CanvasTexture {
+function createGroundTexture(theme: TrackTheme): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  // Lush arcade Mario-Circuit green checker
+  // Arcade checkered terrain
   const half = 256;
-  ctx.fillStyle = '#22c55e';
+  ctx.fillStyle = theme.groundColorA;
   ctx.fillRect(0, 0, 512, 512);
-  ctx.fillStyle = '#16a34a';
+  ctx.fillStyle = theme.groundColorB;
   ctx.fillRect(0, 0, half, half);
   ctx.fillRect(half, half, half, half);
 
@@ -300,30 +300,24 @@ export function buildTrack(
 ): TrackBuildResult {
   const group = new THREE.Group();
   const boostPadMaterials: THREE.MeshStandardMaterial[] = [];
+  const { theme } = track.definition;
+  let disposed = false;
 
-  // 1. Lush grass terrain plane below road
-  const grassMat = new THREE.MeshStandardMaterial({
-    map: createGrassTexture(),
+  // 1. Terrain plane below road
+  const groundMat = new THREE.MeshStandardMaterial({
+    map: createGroundTexture(theme),
     roughness: 0.92,
     metalness: 0.0,
   });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), grassMat);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), groundMat);
   ground.rotation.x = -Math.PI * 0.5;
   ground.position.y = -0.35;
   ground.receiveShadow = true;
   group.add(ground);
 
   // Decorative stylized hills around the horizon
-  const hillMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.95 });
-  const hillDefs = [
-    { x: -160, z: -120, r: 95, h: 42 },
-    { x: -180, z: 120, r: 110, h: 50 },
-    { x: 30, z: 320, r: 120, h: 55 },
-    { x: 310, z: 160, r: 105, h: 48 },
-    { x: 320, z: -100, r: 115, h: 52 },
-    { x: 80, z: -320, r: 130, h: 60 },
-  ];
-  for (const h of hillDefs) {
+  const hillMat = new THREE.MeshStandardMaterial({ color: theme.hillColorHex, roughness: 0.95 });
+  for (const h of track.definition.hills) {
     const hill = new THREE.Mesh(new THREE.ConeGeometry(h.r, h.h, 12), hillMat);
     hill.position.set(h.x, h.h * 0.5 - 2, h.z);
     hill.receiveShadow = true;
@@ -331,7 +325,7 @@ export function buildTrack(
   }
 
   // 2. Road Embankment / Base skirt so elevated track sits solidly on the world
-  const skirtMat = new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.9 });
+  const skirtMat = new THREE.MeshStandardMaterial({ color: theme.skirtColorHex, roughness: 0.9 });
   const leftSkirt = buildRibbonGeometry(track, -track.wallOffset - 7, -track.halfRoad, -4.5, 0.0, 20);
   const rightSkirt = buildRibbonGeometry(track, track.halfRoad, track.wallOffset + 7, 0.0, -4.5, 20);
   const leftSkirtMesh = new THREE.Mesh(leftSkirt, skirtMat);
@@ -340,8 +334,8 @@ export function buildTrack(
   rightSkirtMesh.receiveShadow = true;
   group.add(leftSkirtMesh, rightSkirtMesh);
 
-  // Off-road gravel/grass shoulder inside the walls
-  const shoulderMat = new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.9 });
+  // Off-road shoulder inside the walls
+  const shoulderMat = new THREE.MeshStandardMaterial({ color: theme.shoulderColorHex, roughness: 0.9 });
   const leftShoulder = buildRibbonGeometry(track, -track.wallOffset, -track.halfRoad - 1.3, 0.0, 0.02, 20);
   const rightShoulder = buildRibbonGeometry(track, track.halfRoad + 1.3, track.wallOffset, 0.02, 0.0, 20);
   const leftShoulderMesh = new THREE.Mesh(leftShoulder, shoulderMat);
@@ -351,7 +345,7 @@ export function buildTrack(
   group.add(leftShoulderMesh, rightShoulderMesh);
 
   // 3. Main Asphalt Road Ribbon
-  const asphaltTex = createAsphaltTexture();
+  const asphaltTex = createAsphaltTexture(theme);
   const roadMat = new THREE.MeshStandardMaterial({
     map: asphaltTex,
     roughness: 0.78,
@@ -363,9 +357,10 @@ export function buildTrack(
   roadMesh.receiveShadow = true;
   group.add(roadMesh);
 
-  // 4. Red/White Curbs on both edges
+  // 4. Themed Curbs on both edges
+  const curbTex = createCurbTexture(theme);
   const curbMat = new THREE.MeshStandardMaterial({
-    map: createCurbTexture(),
+    map: curbTex,
     roughness: 0.65,
     side: THREE.DoubleSide,
   });
@@ -379,7 +374,7 @@ export function buildTrack(
 
   // 5. Outer Racing Guardrail Walls
   const wallMat = new THREE.MeshStandardMaterial({
-    map: createCurbTexture(),
+    map: curbTex,
     roughness: 0.55,
     metalness: 0.15,
     side: THREE.DoubleSide,
@@ -498,7 +493,7 @@ export function buildTrack(
     group.add(rampGroup);
   }
 
-  // Track procedural resources created in buildTrack so they can be cleanly disposed on destroy
+  // Track procedural resources created in buildTrack so they can be cleanly disposed on switch/destroy
   const proceduralGeometries = new Set<THREE.BufferGeometry>();
   const proceduralMaterials = new Set<THREE.Material>();
   const proceduralTextures = new Set<THREE.Texture>();
@@ -517,9 +512,10 @@ export function buildTrack(
   });
 
   // 9. Async placement of Kenney Racing Kit GLB Props around the circuit
-  const propsPromise = populateTrackProps(group, track, assetLoader);
+  const propsPromise = populateTrackProps(group, track, assetLoader, () => disposed);
 
   const dispose = () => {
+    disposed = true;
     for (const tex of proceduralTextures) tex.dispose();
     for (const mat of proceduralMaterials) mat.dispose();
     for (const geom of proceduralGeometries) geom.dispose();
@@ -535,6 +531,7 @@ async function populateTrackProps(
   group: THREE.Group,
   track: TrackSpline,
   assetLoader: AssetLoaderService,
+  isDisposed: () => boolean,
 ): Promise<void> {
   const placeProp = async (
     file: string,
@@ -545,7 +542,7 @@ async function populateTrackProps(
     yOffset = -0.35,
   ) => {
     const model = await assetLoader.loadPropModel(file, scale);
-    if (!model) return;
+    if (!model || isDisposed()) return;
     const s = track.getSampleAtT(t);
     const yaw = Math.atan2(s.tangent.x, s.tangent.z);
     model.position.set(
@@ -557,49 +554,19 @@ async function populateTrackProps(
     group.add(model);
   };
 
-  const tasks: Promise<void>[] = [
-    // Start/Finish overhead gantry & checkered flags
-    placeProp('overheadLights.glb', 0.0, 0, 14.5, 0, 0.0),
-    placeProp('flagCheckers.glb', 0.0, -16.8, 5.2, Math.PI * 0.5, 0.0),
-    placeProp('flagCheckers.glb', 0.0, 16.8, 5.2, -Math.PI * 0.5, 0.0),
+  const tasks: Promise<void>[] = track.definition.props.map((p) =>
+    placeProp(p.file, p.t, p.lateralOffset, p.scale, p.extraYaw ?? 0, p.yOffset ?? -0.35),
+  );
 
-    // Grandstands & Pits along start/finish straight
-    placeProp('grandStandCovered.glb', 0.025, 29, 7.2, -Math.PI * 0.5, -0.3),
-    placeProp('grandStand.glb', 0.975, 29, 7.2, -Math.PI * 0.5, -0.3),
-    placeProp('pitsGarage.glb', 0.02, -29, 7.0, Math.PI * 0.5, -0.3),
-    placeProp('pitsOffice.glb', 0.97, -29, 7.0, Math.PI * 0.5, -0.3),
-    placeProp('tent.glb', 0.065, -28, 5.5, Math.PI * 0.5, -0.3),
-    placeProp('tentRoofDouble.glb', 0.08, 28, 5.5, -Math.PI * 0.5, -0.3),
-
-    // Banner Towers & Billboards at signature turns
-    placeProp('bannerTowerRed.glb', 0.17, 25, 6.2, -Math.PI * 0.5, -0.2),
-    placeProp('billboard.glb', 0.24, -24, 6.0, Math.PI * 0.5, -0.2),
-    placeProp('bannerTowerGreen.glb', 0.36, 25, 6.2, -Math.PI * 0.5, -0.2),
-    placeProp('billboard.glb', 0.45, 24, 6.0, -Math.PI * 0.5, -0.2),
-    placeProp('bannerTowerRed.glb', 0.59, -24, 6.2, Math.PI * 0.5, -0.2),
-    placeProp('grandStand.glb', 0.67, 28, 6.8, -Math.PI * 0.5, -0.3),
-    placeProp('billboard.glb', 0.78, -24, 6.0, Math.PI * 0.5, -0.2),
-    placeProp('bannerTowerGreen.glb', 0.87, 24, 6.2, -Math.PI * 0.5, -0.2),
-
-    // Light posts along the straight & ramp crest
-    placeProp('lightPostLarge.glb', 0.05, 19.2, 6.5, -Math.PI * 0.5, -0.2),
-    placeProp('lightPostLarge.glb', 0.10, -19.2, 6.5, Math.PI * 0.5, -0.2),
-    placeProp('lightPostLarge.glb', 0.35, -19.2, 6.5, Math.PI * 0.5, -0.2),
-    placeProp('lightPostLarge.glb', 0.37, 19.2, 6.5, -Math.PI * 0.5, -0.2),
-    placeProp('lightPostLarge.glb', 0.92, 19.2, 6.5, -Math.PI * 0.5, -0.2),
-    placeProp('lightPostLarge.glb', 0.92, -19.2, 6.5, Math.PI * 0.5, -0.2),
-  ];
-
-  // Trees scattered around the outer perimeter (safely clear of road/walls)
-  for (let i = 0; i < 40; i++) {
-    const t = i / 40;
-    // Skip right next to grandstands/pits on start straight
-    if (t < 0.09 || t > 0.93) continue;
+  // Perimeter props scattered around the circuit (safely clear of road/walls)
+  const { count, skipStartT, skipEndT, files, scales } = track.definition.perimeterProps;
+  for (let i = 0; i < count; i++) {
+    const t = i / count;
+    if (t < skipStartT || t > skipEndT) continue;
     const side = i % 2 === 0 ? 1 : -1;
-    const lat = side * (25 + ((i * 7) % 18));
-    const file = i % 3 === 0 ? 'treeLarge.glb' : 'treeSmall.glb';
-    const scale = i % 3 === 0 ? 7.2 : 6.2;
-    tasks.push(placeProp(file, t, lat, scale, (i * 1.1) % (Math.PI * 2), -0.35));
+    const lat = side * (track.wallOffset + 8 + ((i * 7) % 16));
+    const idx = i % files.length;
+    tasks.push(placeProp(files[idx], t, lat, scales[idx] ?? 6.0, (i * 1.1) % (Math.PI * 2), -0.35));
   }
 
   await Promise.all(tasks);

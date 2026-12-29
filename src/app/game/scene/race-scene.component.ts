@@ -3,6 +3,7 @@ import {
   Component,
   ElementRef,
   OnDestroy,
+  computed,
   effect,
   inject,
   viewChild,
@@ -22,8 +23,10 @@ import { AssetLoaderService } from '../services/asset-loader.service';
 import { AudioService } from '../services/audio.service';
 import { GameStateService } from '../services/game-state.service';
 import { InputService } from '../services/input.service';
+import { RecordsService } from '../services/records.service';
 import { TrackBuildResult, buildTrack } from '../track/track-builder';
 import { TrackSpline } from '../track/track-spline';
+import { getTrackDefinition } from '../track/tracks.config';
 
 extend(THREE);
 
@@ -33,16 +36,19 @@ extend(THREE);
   imports: [NgtArgs],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   template: `
-    <ngt-color attach="background" *args="['#56a8f5']" />
-    <ngt-fog attach="fog" *args="['#93c5fd', 180, 560]" />
+    <ngt-color attach="background" *args="[activeTheme().skyHex]" />
+    <ngt-fog attach="fog" *args="[activeTheme().fogHex, activeTheme().fogNear, activeTheme().fogFar]" />
 
-    <ngt-ambient-light [intensity]="0.62" />
-    <ngt-hemisphere-light *args="['#bae6fd', '#15803d', 0.85]" />
+    <ngt-ambient-light [intensity]="activeTheme().ambientIntensity" />
+    <ngt-hemisphere-light
+      *args="[activeTheme().hemiSkyHex, activeTheme().hemiGroundHex, activeTheme().hemiIntensity]"
+    />
 
     <ngt-directional-light
       #dirLight
       [position]="[90, 150, 70]"
-      [intensity]="1.85"
+      [color]="activeTheme().dirColorHex"
+      [intensity]="activeTheme().dirIntensity"
       [castShadow]="true"
       (attached)="onDirLightAttached($event)"
     />
@@ -61,9 +67,14 @@ export class RaceSceneComponent implements OnDestroy {
   private readonly inputService = inject(InputService);
   private readonly audioService = inject(AudioService);
   private readonly assetLoader = inject(AssetLoaderService);
+  private readonly recordsService = inject(RecordsService);
 
-  private readonly track = new TrackSpline();
+  readonly activeTheme = computed(() => getTrackDefinition(this.gameState.selectedTrackId()).theme);
+
+  private track = new TrackSpline(getTrackDefinition(this.gameState.selectedTrackId()));
   private trackBuild: TrackBuildResult | null = null;
+  private builtForTrackId = '';
+  private trackGeneration = 0;
 
   private karts: KartEntity[] = [];
   private aiDrivers = new Map<string, AiDriver>();
@@ -71,6 +82,9 @@ export class RaceSceneComponent implements OnDestroy {
 
   private initialized = false;
   private elapsedRaceMs = 0;
+  private lapStartMs = 0;
+  private bestLapThisRaceMs: number | null = null;
+  private newLapRecordThisRace = false;
   private totalTimeSec = 0;
   private countdownTimer = 0;
   private lastCountdownShown = 4;
@@ -91,7 +105,7 @@ export class RaceSceneComponent implements OnDestroy {
   private readonly desiredCamLook = new THREE.Vector3();
   private camInitialized = false;
 
-  private readonly totalLaps = 3;
+  private totalLaps = 3;
   private builtForCarId = '';
   private lastResetNonce = -1;
   private rebuildGeneration = 0;
@@ -99,16 +113,22 @@ export class RaceSceneComponent implements OnDestroy {
   constructor() {
     this.inputService.setPauseHandler(() => this.gameState.togglePause());
 
-    // Push static minimap data once
-    const minimap = this.track.getMinimapData();
-    this.gameState.minimapPath.set(minimap.path);
-    this.gameState.minimapStart.set(minimap.start);
+    // Push initial minimap data
+    this.syncMinimap();
 
     // Initialize track & racers once worldRoot exists
     effect(() => {
       const root = this.worldRoot ?? this.worldRootRef()?.nativeElement;
       if (!this.initialized && root) {
         this.initializeWorld(root);
+      }
+    });
+
+    // Rebuild track & grid whenever selected circuit changes
+    effect(() => {
+      const trackId = this.gameState.selectedTrackId();
+      if (this.initialized && trackId !== this.builtForTrackId) {
+        this.rebuildTrack(trackId);
       }
     });
 
@@ -289,16 +309,52 @@ export class RaceSceneComponent implements OnDestroy {
       this.configureDirLightShadow(dirLight);
     }
 
+    this.rebuildTrack(this.gameState.selectedTrackId(), root);
+    this.rebuildRacers(this.gameState.selectedCarId());
+  }
+
+  private syncMinimap(): void {
+    const minimap = this.track.getMinimapData();
+    this.gameState.minimapPath.set(minimap.path);
+    this.gameState.minimapStart.set(minimap.start);
+  }
+
+  private rebuildTrack(trackId: string, rootOverride?: THREE.Object3D): void {
+    const root = rootOverride ?? this.worldRoot ?? this.worldRootRef()?.nativeElement;
+    if (!root || this.destroyed) return;
+
+    const generation = ++this.trackGeneration;
+    if (this.trackBuild) {
+      root.remove(this.trackBuild.group);
+      this.trackBuild.dispose();
+      this.trackBuild = null;
+    }
+
+    const def = getTrackDefinition(trackId);
+    this.builtForTrackId = def.id;
+    this.totalLaps = def.laps;
+    this.track = new TrackSpline(def);
+    this.syncMinimap();
+    this.gameState.assetsLoaded.set(false);
+
     this.trackBuild = buildTrack(this.track, this.assetLoader);
     root.add(this.trackBuild.group);
 
     this.trackBuild.propsPromise.then(() => {
-      if (!this.destroyed) {
+      if (!this.destroyed && generation === this.trackGeneration) {
         this.gameState.assetsLoaded.set(true);
       }
     });
 
-    this.rebuildRacers(this.gameState.selectedCarId());
+    // Reposition existing karts onto the new circuit's starting grid
+    if (this.karts.length > 0) {
+      const player = this.karts.find((k) => k.isPlayer);
+      const ais = this.karts.filter((k) => !k.isPlayer);
+      ais.forEach((k, i) => k.placeOnGrid(this.track, i));
+      player?.placeOnGrid(this.track, 5);
+      this.updateRankings();
+      this.camInitialized = false;
+    }
   }
 
   private rebuildRacers(selectedCarId: string): void {
@@ -359,6 +415,9 @@ export class RaceSceneComponent implements OnDestroy {
   private resetRaceState(): void {
     const root = this.worldRoot ?? this.worldRootRef()?.nativeElement;
     if (!root) return;
+    if (this.builtForTrackId !== this.gameState.selectedTrackId()) {
+      this.rebuildTrack(this.gameState.selectedTrackId(), root);
+    }
     if (this.builtForCarId !== this.gameState.selectedCarId()) {
       this.rebuildRacers(this.gameState.selectedCarId());
     }
@@ -369,6 +428,9 @@ export class RaceSceneComponent implements OnDestroy {
     player?.placeOnGrid(this.track, 5);
 
     this.elapsedRaceMs = 0;
+    this.lapStartMs = 0;
+    this.bestLapThisRaceMs = null;
+    this.newLapRecordThisRace = false;
     this.countdownTimer = 3.6;
     this.lastCountdownShown = 4;
     this.startRevGauge = 0;
@@ -383,6 +445,23 @@ export class RaceSceneComponent implements OnDestroy {
     for (const k of this.karts) {
       if (k.rootGroup.parent !== root) root.add(k.rootGroup);
     }
+  }
+
+  private recordPlayerLap(player: KartEntity): boolean {
+    const lapTimeMs = Math.max(1, this.elapsedRaceMs - this.lapStartMs);
+    this.lapStartMs = this.elapsedRaceMs;
+    if (this.bestLapThisRaceMs === null || lapTimeMs < this.bestLapThisRaceMs) {
+      this.bestLapThisRaceMs = Math.round(lapTimeMs);
+    }
+    const isNewRecord = this.recordsService.recordLap(
+      this.track.definition.id,
+      lapTimeMs,
+      player.carOption.id,
+    );
+    if (isNewRecord) {
+      this.newLapRecordThisRace = true;
+    }
+    return isNewRecord;
   }
 
   private stepCountdown(player: KartEntity, throttle: number, dt: number): void {
@@ -440,15 +519,19 @@ export class RaceSceneComponent implements OnDestroy {
       onBoostPad: () => this.audioService.playCtrBoost(1, false),
       onFeedback: (text, color) => this.showFeedback(text, color, 0.95),
       onLapChange: (lap, isFinal) => {
+        const isNewLapRecord = this.recordPlayerLap(player);
         this.audioService.playLapComplete(isFinal);
         if (isFinal) {
           this.finalLapBannerTimer = 2.6;
           this.showFeedback('¡ÚLTIMA VUELTA!', '#fde047', 2.2);
+        } else if (isNewLapRecord) {
+          this.showFeedback('¡RÉCORD DE VUELTA!', '#c084fc', 1.8);
         } else {
           this.showFeedback(`VUELTA ${lap}/${this.totalLaps}`, '#38bdf8', 1.5);
         }
       },
       onFinish: () => {
+        this.recordPlayerLap(player);
         this.audioService.playFinish();
         this.finalizeRaceResults();
         this.gameState.phase.set('finished');
@@ -606,6 +689,25 @@ export class RaceSceneComponent implements OnDestroy {
       };
     });
     this.gameState.results.set(results);
+
+    const playerRow = results.find((r) => r.isPlayer);
+    const playerKart = this.karts.find((k) => k.isPlayer);
+    if (playerRow && playerKart) {
+      const update = this.recordsService.recordRaceFinish(
+        this.track.definition.id,
+        playerRow.finishTimeMs,
+        playerRow.rank,
+        playerKart.carOption.id,
+      );
+      this.gameState.finishSummary.set({
+        trackId: this.track.definition.id,
+        totalTimeMs: playerRow.finishTimeMs,
+        bestLapMs: this.bestLapThisRaceMs,
+        isNewRaceRecord: update.isNewRaceRecord,
+        isNewLapRecord: this.newLapRecordThisRace,
+        isNewBestRank: update.isNewBestRank,
+      });
+    }
   }
 
   private showFeedback(text: string, color: string, durationSec: number): void {

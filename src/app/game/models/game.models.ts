@@ -123,6 +123,15 @@ export interface RaceResult {
   finishTimeMs: number;
 }
 
+export interface RaceFinishSummary {
+  trackId: string;
+  totalTimeMs: number;
+  bestLapMs: number | null;
+  isNewRaceRecord: boolean;
+  isNewLapRecord: boolean;
+  isNewBestRank: boolean;
+}
+
 export interface FrameInput {
   throttle: number; // 0..1
   brake: number; // 0..1

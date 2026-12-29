@@ -4,7 +4,11 @@ Juego arcade de carreras de karts en 3D construido con **Angular 21**, **Three.j
 
 ## Características
 
-- **Circuito procedural 3D** (*Emerald Bay Circuit*) basado en spline `CatmullRomCurve3` con elevación, rampas, *boost pads* animados, pianos, guardarraíles y props 3D de *Kenney Racing Kit*.
+- **3 circuitos procedurales 3D** con iluminación, paleta y props propios de *Kenney Racing Kit*:
+  - **Emerald Bay Circuit** (*Fácil*): trazado clásico equilibrado con curvas amplias y saltos.
+  - **Sunset Canyon Speedway** (*Media*): atardecer en el cañón con chicana rápida, crestas y derrapes largos.
+  - **Neon Midnight GP** (*Difícil*): circuito nocturno técnico en sentido contrario con triple rampa.
+- **Récords persistentes (`localStorage`)**: guarda automáticamente el mejor tiempo de carrera, la mejor vuelta y la mejor posición por circuito, mostrándolos en el menú, el HUD y el podio final.
 - **Derrape estilo CTR (x3)**: salto (*hop*), carga de barra con zonas *Bien* y *Perfecto*, encadenamiento hasta `x3` y reserva acumulable de turbo.
 - **Salida Turbo**: acelera durante la cuenta regresiva dentro de la zona verde (`55%–90%`) para salir con impulso (pasarse de `90%` provoca sobrerrevolución temporal).
 - **Rampas y trucos aéreos**: pulsa salto en el aire tras una rampa para hacer un giro 360° y ganar turbo al aterrizar.
